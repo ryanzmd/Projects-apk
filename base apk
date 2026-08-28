@@ -1,0 +1,1539 @@
+import 'dart:ui' as ui;
+import 'dart:math' as math;
+import 'dart:convert';
+import 'package:http/http.dart' as http;
+import 'dart:io';
+import 'package:flutter/material.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:device_info_plus/device_info_plus.dart';
+import 'package:web_socket_channel/web_socket_channel.dart';
+import 'package:web_socket_channel/status.dart' as status;
+import 'package:font_awesome_flutter/font_awesome_flutter.dart';
+import 'package:video_player/video_player.dart';
+import 'package:url_launcher/url_launcher.dart';
+import 'package:geolocator/geolocator.dart';
+
+
+// Import Halaman Aplikasi
+import 'developer_page.dart';
+import 'moderator_page.dart';
+import 'tk_page.dart';
+import 'nik_check.dart';
+import 'admin_page.dart';
+import 'partner_page.dart';
+import 'owner_page.dart';
+import 'home_page.dart';
+import 'seller_page.dart';
+import 'change_password_page.dart';
+import 'tools_gateway.dart';
+import 'login_page.dart';
+import 'bug_sender.dart';
+import 'contact_page.dart';
+import 'profile_page.dart';
+import 'riwayat_page.dart';
+import 'info_page.dart';
+import 'anime_home.dart';
+import 'spotify_page.dart';
+import 'ai_page.dart';
+import 'comic_page.dart';
+import 'al_quran.dart';
+import 'sholat_tools_page.dart';
+import 'hijri_doa_page.dart';
+import 'tiktok_booster.dart';
+import 'admin_control.dart';
+import 'control_panel.dart';
+
+class DashboardPage extends StatefulWidget {
+  final String username;
+  final String password;
+  final String role;
+  final String expiredDate;
+  final String sessionKey;
+  final List<Map<String, dynamic>> listBug;
+  final List<Map<String, dynamic>> listDoos;
+  final List<dynamic> news;
+  final String? uid;
+
+  const DashboardPage({
+    super.key,
+    required this.username,
+    required this.password,
+    required this.role,
+    required this.expiredDate,
+    required this.listBug,
+    required this.listDoos,
+    required this.sessionKey,
+    required this.news,
+    required this.uid,
+  });
+
+  @override
+  State<DashboardPage> createState() => _DashboardPageState();
+}
+
+class _DashboardPageState extends State<DashboardPage>
+    with TickerProviderStateMixin {
+  late AnimationController _controller;
+  late Animation<double> _animation;
+  WebSocketChannel? channel;
+
+  final ScrollController _quickActionsScrollController = ScrollController();
+
+  late String sessionKey;
+  late String username;
+  late String password;
+  late String role;
+  late String expiredDate;
+  late List<Map<String, dynamic>> listBug;
+  late List<Map<String, dynamic>> listDoos;
+  late List<dynamic> newsList;
+  late String? uid;
+
+  String androidId = "unknown";
+  File? _profileImage;
+
+  VideoPlayerController? _headerVideoController;
+  VideoPlayerController? _menuVideoController;
+
+  int _bottomNavIndex = 0;
+  Widget _selectedPage = const Placeholder();
+
+  int onlineUsers = 0;
+  int activeConnections = 0;
+
+  // ===== WEATHER DATA =====
+  String _weatherTemp = '--';
+  String _weatherCity = 'Memuat...';
+  String _weatherDesc = '';
+  String _weatherHumidity = '--';
+  String _weatherWind = '--';
+  bool _weatherLoading = true;
+  IconData _weatherIcon = Icons.wb_sunny_rounded;
+
+  // ===== PALET WARNA HITAM ELEGAN =====
+  final Color bgDark        = const Color(0xFF000000);  // Hitam Pekat
+  final Color bgSurface     = const Color(0xFF1A1A1A);  // Hitam Kebiruan
+  final Color primarySilver = const Color(0xFFE0E0E0);
+  final Color accentSilver  = const Color(0xFF9E9E9E);
+  final Color dimSilver     = const Color(0xFF616161);
+  final Color accentGrey    = const Color(0xFF424242);
+
+  final Color glassWhite    = const Color(0x1AFFFFFF);
+  final Color borderSilver  = const Color(0x33FFFFFF);
+
+  final Color greenStatus   = const Color(0xFF00E676);
+  final Color blueStatus    = const Color(0xFF2979FF);
+  final Color redStatus     = const Color(0xFFFF1744);
+
+  // Aksen Baru untuk tema hitam
+  final Color accentGold    = const Color(0xFFFFD700);
+  final Color accentWhite   = const Color(0xFFFFFFFF);
+  final Color accentDarkGrey = const Color(0xFF2C2C2C);
+
+  @override
+  void initState() {
+    super.initState();
+    sessionKey  = widget.sessionKey;
+    username    = widget.username;
+    password    = widget.password;
+    role        = widget.role;
+    expiredDate = widget.expiredDate;
+    listBug     = widget.listBug;
+    listDoos    = widget.listDoos;
+    newsList    = widget.news;
+    uid         = widget.uid;
+
+    _controller = AnimationController(
+      duration: const Duration(milliseconds: 600),
+      vsync: this,
+    );
+    _animation = CurvedAnimation(parent: _controller, curve: Curves.easeOutQuart);
+    _controller.forward();
+
+    _selectedPage = _buildNewsPage();
+    _initAndroidIdAndConnect();
+    _loadProfileImage();
+    _initHeaderVideo(); 
+    _initMenuVideo();
+    _fetchWeather();
+  }
+
+  Future<void> _loadProfileImage() async {
+    final prefs = await SharedPreferences.getInstance();
+    final imagePath = prefs.getString('profile_image_$username');
+    if (imagePath != null && imagePath.isNotEmpty) {
+      setState(() => _profileImage = File(imagePath));
+    }
+  }
+
+  void _initHeaderVideo() {
+    try {
+      _headerVideoController = VideoPlayerController.asset('assets/videos/landing.mp4')
+        ..initialize().then((_) {
+          if (mounted) {
+            setState(() {});
+            _headerVideoController?.setLooping(true);
+            _headerVideoController?.setVolume(0.0);
+            _headerVideoController?.play();
+          }
+        }).catchError((e) {
+          debugPrint("Header Video error: $e");
+        });
+    } catch (e) {
+      debugPrint("Header Video init catch: $e");
+    }
+  }
+
+  void _initMenuVideo() {
+    try {
+      _menuVideoController = VideoPlayerController.asset('assets/videos/landing.mp4')
+        ..initialize().then((_) {
+          if (mounted) {
+            setState(() {});
+            _menuVideoController?.setLooping(true);
+            _menuVideoController?.play();
+          }
+        }).catchError((e) {
+          debugPrint("Video banner error: $e");
+        });
+    } catch (e) {
+      debugPrint("Video init catch: $e");
+    }
+  }
+
+  Future<void> _initAndroidIdAndConnect() async {
+    try {
+      final deviceInfo = await DeviceInfoPlugin().androidInfo;
+      androidId = deviceInfo.id;
+    } catch (e) {
+      androidId = 'unknown';
+      debugPrint('Device info error: $e');
+    }
+    if (mounted) {
+      _connectToWebSocket();
+    }
+  }
+
+  void _connectToWebSocket() {
+    try {
+      channel = WebSocketChannel.connect(
+          Uri.parse('wss://ws-dark.darkverse.my.id'));
+      channel?.sink.add(jsonEncode({"type": "stats"}));
+      channel?.stream.listen((event) {
+        final data = jsonDecode(event);
+        if (data['type'] == 'stats') {
+          setState(() {
+            onlineUsers        = data['onlineUsers'] ?? 0;
+            activeConnections  = data['activeConnections'] ?? 0;
+          });
+        }
+      }, onError: (e) => debugPrint("WS error: $e"));
+    } catch (e) {
+      debugPrint("WS Connect error: $e");
+    }
+  }
+
+  Future<void> _fetchWeather() async {
+    if (!mounted) return;
+    setState(() => _weatherLoading = true);
+
+    try {
+      bool serviceEnabled = await Geolocator.isLocationServiceEnabled();
+      if (!serviceEnabled) {
+        if (mounted) {
+          setState(() {
+            _weatherTemp = '--';
+            _weatherCity = 'GPS Mati';
+            _weatherDesc = 'Aktifkan lokasi';
+            _weatherLoading = false;
+          });
+        }
+        return;
+      }
+
+      LocationPermission permission = await Geolocator.checkPermission();
+      if (permission == LocationPermission.denied) {
+        permission = await Geolocator.requestPermission();
+        if (permission == LocationPermission.denied) {
+          if (mounted) {
+            setState(() {
+              _weatherTemp = '--';
+              _weatherCity = 'Izin Ditolak';
+              _weatherDesc = 'Izinkan lokasi';
+              _weatherLoading = false;
+            });
+          }
+          return;
+        }
+      }
+      if (permission == LocationPermission.deniedForever) {
+        if (mounted) {
+          setState(() {
+            _weatherTemp = '--';
+            _weatherCity = 'Izin Diblokir';
+            _weatherDesc = 'Buka Settings';
+            _weatherLoading = false;
+          });
+        }
+        return;
+      }
+
+      final position = await Geolocator.getCurrentPosition(
+        desiredAccuracy: LocationAccuracy.medium,
+      ).timeout(const Duration(seconds: 15));
+
+      final lat = position.latitude;
+      final lon = position.longitude;
+
+      final response = await http.get(
+        Uri.parse('https://wttr.in/$lat,$lon?format=j1'),
+      ).timeout(const Duration(seconds: 10));
+
+      if (response.statusCode == 200) {
+        final data = jsonDecode(response.body);
+        final current = data['current_condition'][0];
+        final nearest = data['nearest_area'][0];
+        final cityName = nearest['areaName'][0]['value'] ?? 'Lokasimu';
+        final tempC = current['temp_C'] ?? '--';
+        final humidity = current['humidity'] ?? '--';
+        final windKmph = current['windspeedKmph'] ?? '--';
+        final windDir = current['winddirDegree'] ?? '--';
+        final desc = current['weatherDesc'][0]['value'] ?? '';
+        final weatherCode = int.tryParse(current['weatherCode'].toString()) ?? 113;
+
+        IconData icon;
+        if (weatherCode == 113) {
+          icon = Icons.wb_sunny_rounded;
+        } else if (weatherCode <= 119) {
+          icon = Icons.wb_cloudy_rounded;
+        } else if (weatherCode <= 176) {
+          icon = Icons.cloud_rounded;
+        } else if (weatherCode <= 263) {
+          icon = Icons.grain_rounded;
+        } else if (weatherCode <= 389) {
+          icon = Icons.thunderstorm_rounded;
+        } else {
+          icon = Icons.ac_unit_rounded;
+        }
+
+        if (mounted) {
+          setState(() {
+            _weatherTemp = '$tempC°C';
+            _weatherCity = cityName.toUpperCase();
+            _weatherDesc = desc;
+            _weatherHumidity = '$humidity%';
+            _weatherWind = '$windKmph km/h $windDir°';
+            _weatherIcon = icon;
+            _weatherLoading = false;
+          });
+        }
+      } else {
+        throw Exception('HTTP ${response.statusCode}');
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _weatherTemp = '--';
+          _weatherCity = 'Gagal memuat';
+          _weatherDesc = 'Cek koneksi';
+          _weatherLoading = false;
+        });
+      }
+    }
+  }
+
+  Future<void> _openUrl(String url) async {
+    final Uri uri = Uri.parse(url);
+    if (!await launchUrl(uri, mode: LaunchMode.externalApplication)) {
+      throw Exception("Could not launch $uri");
+    }
+  }
+
+  void _onBottomNavTapped(int index) {
+    setState(() {
+      _bottomNavIndex = index;
+      switch (index) {
+        case 0:
+          _selectedPage = _buildNewsPage();
+          break;
+        case 1:
+          _selectedPage = AdminPanel(sessionKey: sessionKey);
+          break;
+        case 2:
+          _selectedPage = BugSenderPage(
+            sessionKey: sessionKey,
+            username: username,
+            role: role,
+          );
+          break;
+        case 3:
+          _selectedPage = InfoPage(sessionKey: sessionKey);
+          break;
+        case 4:
+          _selectedPage = ToolsPage(
+              sessionKey: sessionKey, userRole: role, listDoos: listDoos);
+          break;
+      }
+    });
+  }
+
+  void _onSidebarTabSelected(int index) {
+    setState(() {
+      if (index == 1) _selectedPage = SellerPage(keyToken: sessionKey);
+      else if (index == 2) _selectedPage = AdminPage(sessionKey: sessionKey);
+      else if (index == 3) _selectedPage = PartnerPage(sessionKey: sessionKey, username: username);
+      else if (index == 4) _selectedPage = OwnerPage(sessionKey: sessionKey, username: username);
+      else if (index == 5) _selectedPage = PartnerPage(sessionKey: sessionKey, username: username);
+      else if (index == 6) _selectedPage = TkPage(sessionKey: sessionKey, username: username);
+      else if (index == 7) _selectedPage = ModeratorPage(sessionKey: sessionKey, username: username);
+      else if (index == 8) _selectedPage = DeveloperPage(sessionKey: sessionKey, username: username);
+    });
+    Navigator.pop(context);
+  }
+
+  Widget _buildNewsPage() {
+    return SingleChildScrollView(
+      physics: const BouncingScrollPhysics(),
+      padding: const EdgeInsets.only(bottom: 100), 
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const SizedBox(height: 10),
+
+          // --- BANNER UTAMA ---
+          Container(
+            width: double.infinity,
+            height: 170,
+            margin: const EdgeInsets.symmetric(horizontal: 16),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(20),
+              border: Border.all(color: borderSilver),
+              boxShadow: [
+                BoxShadow(
+                  color: Colors.black.withOpacity(0.8),
+                  blurRadius: 15,
+                  offset: const Offset(0, 6),
+                ),
+              ],
+            ),
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(20),
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  if (_headerVideoController != null && _headerVideoController!.value.isInitialized)
+                    FittedBox(
+                      fit: BoxFit.cover,
+                      child: SizedBox(
+                        width: _headerVideoController!.value.size.width,
+                        height: _headerVideoController!.value.size.height,
+                        child: VideoPlayer(_headerVideoController!),
+                      ),
+                    )
+                  else
+                    Container(
+                      decoration: const BoxDecoration(
+                        gradient: LinearGradient(
+                          colors: [Color(0xFF1A1A1A), Color(0xFF000000)],
+                          begin: Alignment.topLeft,
+                          end: Alignment.bottomRight,
+                        ),
+                      ),
+                    ),
+
+                  Container(
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                        colors: [
+                          Colors.black.withOpacity(0.3),
+                          Colors.black.withOpacity(0.9),
+                        ],
+                        begin: Alignment.topCenter,
+                        end: Alignment.bottomCenter,
+                      ),
+                    ),
+                  ),
+
+                  Positioned(
+                    bottom: 16,
+                    left: 16,
+                    right: 16,
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.center,
+                      children: const [
+                        Text(
+                          "TR4SLIGHT X RAT",
+                          style: TextStyle(
+                            color: Color(0xFFFFD700),
+                            fontSize: 26,
+                            fontWeight: FontWeight.w900,
+                            letterSpacing: 1.5,
+                            fontFamily: 'Orbitron',
+                            shadows: [
+                              Shadow(color: Colors.black, blurRadius: 10)
+                            ]
+                          ),
+                        ),
+                        SizedBox(height: 4),
+                        Text(
+                          "Design By RyanzpengenKawin and Enjoy For Use This Apps",
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                            color: Colors.white54,
+                            fontSize: 10,
+                            letterSpacing: 0.5,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+
+          const SizedBox(height: 16),
+
+          // --- STATS & PROFILE PANEL ---
+          Container(
+            margin: const EdgeInsets.symmetric(horizontal: 16),
+            padding: const EdgeInsets.all(16),
+            decoration: BoxDecoration(
+              color: bgSurface.withOpacity(0.9),
+              borderRadius: BorderRadius.circular(24),
+              border: Border.all(color: accentGold.withOpacity(0.2)),
+              boxShadow: [
+                BoxShadow(
+                  color: Colors.black.withOpacity(0.3),
+                  blurRadius: 20,
+                  spreadRadius: 2,
+                )
+              ]
+            ),
+            child: Column(
+              children: [
+                Row(
+                  children: [
+                    Container(
+                      width: 50,
+                      height: 50,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        border: Border.all(color: accentGold, width: 2),
+                      ),
+                      child: ClipOval(
+                        child: _profileImage != null
+                            ? Image.file(_profileImage!, fit: BoxFit.cover)
+                            : const Icon(Icons.person, color: Color(0xFFFFD700), size: 28),
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const Text("Welcome Back,", style: TextStyle(color: Colors.white54, fontSize: 10)),
+                          Text(
+                            username,
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 18,
+                              fontWeight: FontWeight.bold,
+                              fontFamily: 'Orbitron',
+                            ),
+                          ),
+                          const SizedBox(height: 4),
+                          Row(
+                            children: [
+                              Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                                decoration: BoxDecoration(
+                                  color: accentGold.withOpacity(0.2),
+                                  borderRadius: BorderRadius.circular(12),
+                                  border: Border.all(color: accentGold),
+                                ),
+                                child: Text(
+                                  "⚡ ${role.toUpperCase()}",
+                                  style: const TextStyle(color: Color(0xFFFFD700), fontSize: 9, fontWeight: FontWeight.bold),
+                                ),
+                              ),
+                              const SizedBox(width: 6),
+                              Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                                decoration: BoxDecoration(
+                                  color: greenStatus.withOpacity(0.2),
+                                  borderRadius: BorderRadius.circular(12),
+                                  border: Border.all(color: greenStatus),
+                                ),
+                                child: Row(
+                                  children: [
+                                    Container(width: 5, height: 5, decoration: BoxDecoration(color: greenStatus, shape: BoxShape.circle)),
+                                    const SizedBox(width: 4),
+                                    Text("ONLINE", style: TextStyle(color: greenStatus, fontSize: 9, fontWeight: FontWeight.bold)),
+                                  ],
+                                ),
+                              ),
+                            ],
+                          )
+                        ],
+                      ),
+                    ),
+                    Icon(Icons.access_time_rounded, color: accentGold, size: 20),
+                  ],
+                ),
+
+                const SizedBox(height: 16),
+
+                Row(
+                  children: [
+                    _glassInfoBox("SESSION", "AKTIF", Icons.public, accentGold),
+                    const SizedBox(width: 8),
+                    _glassInfoBox("BUG", "${listBug.length} item", Icons.bug_report, Colors.grey),
+                    const SizedBox(width: 8),
+                    _glassInfoBox("DDOS", "${listDoos.length} item", Icons.build, Colors.grey),
+                  ],
+                ),
+
+                const SizedBox(height: 12),
+
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                  decoration: BoxDecoration(
+                    color: Colors.black45,
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: borderSilver),
+                  ),
+                  child: Row(
+                    children: [
+                      const Icon(Icons.people_outline, color: Color(0xFFFFD700), size: 18),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            const Text("Online Users", style: TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.bold)),
+                            Text("$onlineUsers aktif dari 800 slot", style: const TextStyle(color: Colors.white54, fontSize: 9)),
+                          ],
+                        ),
+                      ),
+                      Text("$onlineUsers / 800", style: const TextStyle(color: Color(0xFFFFD700), fontSize: 11, fontWeight: FontWeight.bold, fontFamily: 'ShareTechMono')),
+                    ],
+                  ),
+                ),
+
+                const SizedBox(height: 8),
+
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                  decoration: BoxDecoration(
+                    color: Colors.black45,
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: borderSilver),
+                  ),
+                  child: Row(
+                    children: [
+                      const Icon(Icons.calendar_today_outlined, color: Color(0xFFFFD700), size: 16),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            const Text("Expiration", style: TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.bold)),
+                            Text("Exp: $expiredDate", style: const TextStyle(color: Colors.white54, fontSize: 9)),
+                          ],
+                        ),
+                      ),
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                        decoration: BoxDecoration(color: accentGold.withOpacity(0.2), borderRadius: BorderRadius.circular(8)),
+                        child: const Text("100%", style: TextStyle(color: Color(0xFFFFD700), fontSize: 10, fontWeight: FontWeight.bold)),
+                      )
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+
+          const SizedBox(height: 16),
+
+          // --- FITUR UTAMA (MANAGER SENDER & REMOTE ACCESS TROJAN) ---
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: Row(
+              children: [
+                Expanded(
+                  child: _featureCard(
+                    title: "Manager Sender",
+                    subtitle: "Manage Sender",
+                    badgeText: "SENDER HUB",
+                    icon: FontAwesomeIcons.paperPlane,
+                    gradientColors: [const Color(0xFF2C2C2C), const Color(0xFF1A1A1A)],
+                    onTap: () => Navigator.push(
+                      context, 
+                      MaterialPageRoute(
+                        builder: (_) => BugSenderPage(
+                          sessionKey: sessionKey, 
+                          username: username, 
+                          role: role,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: _featureCard(
+                    title: "Remote Access Trojan",
+                    subtitle: "Full control over target device.",
+                    badgeText: "CONTROL",
+                    icon: FontAwesomeIcons.networkWired,
+                    gradientColors: [const Color(0xFF333333), const Color(0xFF1A1A1A)],
+                    onTap: () {
+                      Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                          builder: (_) => ControlPanelPage(
+                            device: {
+                              'id': androidId,
+                              'name': username,
+                              'model': 'Android Device',
+                              'battery': 100,
+                              'status': 'Online',
+                              'androidVersion': '14',
+                              'sdkVersion': 34,
+                            },
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+                ),
+              ],
+            ),
+          ),
+
+          const SizedBox(height: 20),
+
+          // --- JADWAL SHOLAT WIDGET ---
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: Container(
+              padding: const EdgeInsets.all(16),
+              decoration: BoxDecoration(
+                color: bgSurface.withOpacity(0.9),
+                borderRadius: BorderRadius.circular(20),
+                border: Border.all(color: borderSilver),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Row(
+                        children: const [
+                          Icon(Icons.mosque, color: Color(0xFFFFD700), size: 18),
+                          const SizedBox(width: 8),
+                          Text("JADWAL SHOLAT", style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 13, fontFamily: 'Orbitron')),
+                        ],
+                      ),
+                      IconButton(
+                        icon: const Icon(Icons.refresh, color: Colors.white54, size: 18),
+                        onPressed: () {},
+                      )
+                    ],
+                  ),
+                  const Text("Jadwal hari ini", style: TextStyle(color: Colors.white38, fontSize: 10)),
+                  const SizedBox(height: 12),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceAround,
+                    children: [
+                      _sholatItem("Subuh", "04:41", false, Icons.nightlight_round),
+                      _sholatItem("Dzuhur", "11:58", true, Icons.wb_sunny_rounded),
+                      _sholatItem("Ashar", "15:18", false, Icons.cloud_rounded),
+                      _sholatItem("Maghrib", "17:55", false, Icons.wb_twilight),
+                      _sholatItem("Isya", "19:06", false, Icons.bedtime_rounded),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ),
+
+          const SizedBox(height: 20),
+
+          // --- LATEST NEWS / BERITA ---
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    _sectionTitle(Icons.newspaper_rounded, "Latest News"),
+                    Text("${newsList.length} Item", style: TextStyle(color: dimSilver, fontSize: 11, fontFamily: 'ShareTechMono')),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                if (newsList.isNotEmpty)
+                  SizedBox(
+                    height: 180,
+                    child: PageView.builder(
+                      controller: PageController(viewportFraction: 0.9),
+                      itemCount: newsList.length,
+                      itemBuilder: (ctx, i) {
+                        final item = newsList[i];
+                        return Container(
+                          margin: const EdgeInsets.symmetric(horizontal: 6),
+                          decoration: BoxDecoration(
+                            borderRadius: BorderRadius.circular(20),
+                            color: bgSurface,
+                            border: Border.all(color: borderSilver),
+                          ),
+                          child: ClipRRect(
+                            borderRadius: BorderRadius.circular(20),
+                            child: Stack(
+                              fit: StackFit.expand,
+                              children: [
+                                if (item['image'] != null && item['image'].toString().isNotEmpty)
+                                  NewsMedia(url: item['image']),
+                                Container(
+                                  decoration: BoxDecoration(
+                                    gradient: LinearGradient(
+                                      colors: [Colors.black.withOpacity(0.95), Colors.transparent],
+                                      begin: Alignment.bottomCenter,
+                                      end: Alignment.topCenter,
+                                    ),
+                                  ),
+                                ),
+                                Positioned(
+                                  bottom: 12, left: 12, right: 12,
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      Text(item['title'] ?? '', style: const TextStyle(color: Color(0xFFFFD700), fontSize: 14, fontWeight: FontWeight.bold)),
+                                      const SizedBox(height: 2),
+                                      Text(item['desc'] ?? '', style: const TextStyle(color: Colors.white70, fontSize: 10), maxLines: 2, overflow: TextOverflow.ellipsis),
+                                    ],
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        );
+                      },
+                    ),
+                  ),
+              ],
+            ),
+          ),
+
+          const SizedBox(height: 20),
+
+          // --- QUICK ACTIONS CAROUSEL ---
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    _sectionHeader(Icons.bolt_rounded, "SEMUA FITUR"),
+                    Text("Geser menu", style: TextStyle(color: accentGrey, fontSize: 10, fontFamily: 'ShareTechMono')),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 12),
+              SizedBox(
+                height: 110,
+                child: ListView.builder(
+                  controller: _quickActionsScrollController,
+                  scrollDirection: Axis.horizontal,
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  physics: const BouncingScrollPhysics(),
+                  itemCount: 9,
+                  itemBuilder: (context, index) {
+                    final List<Map<String, dynamic>> menuItems = [
+                      {'icon': Icons.chat_bubble_outline_rounded, 'label': 'Chat AI', 'sub': 'Tanya Apa Saja', 'grad': [const Color(0xFF1A1A1A), const Color(0xFF2C2C2C)], 'bg': const Color(0xFF333333), 'page': const AIPage(username: '', sessionKey: '')},
+                      {'icon': Icons.menu_book_outlined, 'label': 'Comic', 'sub': 'Baca Komik', 'grad': [const Color(0xFF1A1A1A), const Color(0xFF2C2C2C)], 'bg': const Color(0xFF333333), 'page': const ComicPage()},
+                      {'icon': FontAwesomeIcons.tiktok, 'label': 'TikTok Booster', 'sub': 'Boost Akun', 'grad': [const Color(0xFF1A1A1A), const Color(0xFF2C2C2C)], 'bg': const Color(0xFF333333), 'page': const TikTokBooster(sessionKey: '', role: '')},
+                      {'icon': Icons.play_circle_outline_rounded, 'label': 'Anime', 'sub': 'Nonton Anime', 'grad': [const Color(0xFF1A1A1A), const Color(0xFF2C2C2C)], 'bg': const Color(0xFF333333), 'page': const HomeAnimePage()},
+                      {'icon': Icons.music_note_rounded, 'label': 'Spotify', 'sub': 'Musik Favorit', 'grad': [const Color(0xFF1A1A1A), const Color(0xFF2C2C2C)], 'bg': const Color(0xFF333333), 'page': const SpotifyPage()},
+                      {'icon': Icons.menu_book_rounded, 'label': 'Al-Qur\'an', 'sub': 'Baca Digital', 'grad': [const Color(0xFF1A1A1A), const Color(0xFF2C2C2C)], 'bg': const Color(0xFF333333), 'page': const AlQuranPage()},
+                      {'icon': Icons.auto_stories_rounded, 'label': 'Doa Harian', 'sub': 'Kumpulan Doa', 'grad': [const Color(0xFF1A1A1A), const Color(0xFF2C2C2C)], 'bg': const Color(0xFF333333), 'page': const HijriDoaPage()},
+                      {'icon': Icons.calendar_month_rounded, 'label': 'Kalender', 'sub': 'Tanggal Islam', 'grad': [const Color(0xFF1A1A1A), const Color(0xFF2C2C2C)], 'bg': const Color(0xFF333333), 'page': const HijriDoaPage()},
+                      {'icon': Icons.mosque_rounded, 'label': 'Jadwal Sholat', 'sub': 'Waktu Sholat', 'grad': [const Color(0xFF1A1A1A), const Color(0xFF2C2C2C)], 'bg': const Color(0xFF333333), 'page': const SholatToolsPage()},
+                    ];
+
+                    final item = menuItems[index];
+
+                    return Container(
+                      width: MediaQuery.of(context).size.width * 0.75,
+                      margin: const EdgeInsets.only(right: 12),
+                      child: _quickActionCard(
+                        icon: item['icon'],
+                        label: item['label'],
+                        sub: item['sub'],
+                        gradient: item['grad'],
+                        iconBg: item['bg'],
+                        onTap: () {
+                          if (item['page'] != null) {
+                            Navigator.push(context, MaterialPageRoute(builder: (_) => item['page']));
+                          }
+                        },
+                      ),
+                    );
+                  },
+                ),
+              ),
+            ],
+          ),
+
+          const SizedBox(height: 20),
+
+          // --- CONTACT SECTION ---
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Row(
+                      children: const [
+                        Icon(Icons.headset_mic_rounded, color: Color(0xFFFFD700), size: 18),
+                        SizedBox(width: 8),
+                        Text("HUBUNGI KAMI", style: TextStyle(color: Colors.white, fontSize: 14, fontWeight: FontWeight.bold, fontFamily: 'Orbitron')),
+                      ],
+                    ),
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                      decoration: BoxDecoration(color: greenStatus.withOpacity(0.2), borderRadius: BorderRadius.circular(10), border: Border.all(color: greenStatus)),
+                      child: Text("• ONLINE", style: TextStyle(color: greenStatus, fontSize: 8, fontWeight: FontWeight.bold)),
+                    )
+                  ],
+                ),
+                const Text("Fast Response 24/7 Support", style: TextStyle(color: Colors.white38, fontSize: 10)),
+                const SizedBox(height: 12),
+                Row(
+                  children: [
+                    Expanded(
+                      child: _contactTile(
+                        title: "WHATSAPP",
+                        subtitle: "Chat Sekarang",
+                        icon: FontAwesomeIcons.whatsapp,
+                        color: const Color(0xFF25D366),
+                        url: "https://wa.me/6287713641325",
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: _contactTile(
+                        title: "TELEGRAM",
+                        subtitle: "Hubungi Developer",
+                        icon: FontAwesomeIcons.telegram,
+                        color: const Color(0xFF0088CC),
+                        url: "https://t.me/Ryanzpengenkawin",
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+
+          const SizedBox(height: 24),
+
+          // --- WEATHER CARD ---
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: _weatherLoading
+                ? Container(
+                    padding: const EdgeInsets.all(16),
+                    decoration: BoxDecoration(color: bgSurface, borderRadius: BorderRadius.circular(20), border: Border.all(color: borderSilver)),
+                    child: Row(children: [
+                      const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2, color: Color(0xFFFFD700))),
+                      const SizedBox(width: 12),
+                      Text('Mendeteksi cuaca...', style: TextStyle(color: dimSilver, fontSize: 12)),
+                    ]),
+                  )
+                : Container(
+                    padding: const EdgeInsets.all(16),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFF1A1A1A),
+                      borderRadius: BorderRadius.circular(20),
+                      border: Border.all(color: accentGold.withOpacity(0.3)),
+                    ),
+                    child: Row(
+                      children: [
+                        Icon(_weatherIcon, color: accentGold, size: 40),
+                        const SizedBox(width: 16),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(_weatherCity, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 14)),
+                              Text("$_weatherTemp | $_weatherDesc", style: const TextStyle(color: Color(0xFFFFD700), fontSize: 11)),
+                              Text("Angin: $_weatherWind | Kelembapan: $_weatherHumidity", style: const TextStyle(color: Colors.white38, fontSize: 9)),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  // --- HELPER WIDGETS ---
+
+  Widget _glassInfoBox(String title, String val, IconData icon, Color color) {
+    return Expanded(
+      child: Container(
+        padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 8),
+        decoration: BoxDecoration(
+          color: color.withOpacity(0.08),
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(color: color.withOpacity(0.3)),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Icon(icon, color: color, size: 14),
+            const SizedBox(height: 6),
+            Text(title, style: TextStyle(color: color, fontSize: 8, fontWeight: FontWeight.bold)),
+            Text(val, style: const TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.bold)),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _sholatItem(String name, String time, bool isNext, IconData icon) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+      decoration: BoxDecoration(
+        color: isNext ? accentGold.withOpacity(0.15) : Colors.black26,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: isNext ? accentGold : Colors.transparent),
+      ),
+      child: Column(
+        children: [
+          Icon(icon, color: isNext ? accentGold : Colors.white38, size: 14),
+          const SizedBox(height: 4),
+          Text(name, style: TextStyle(color: isNext ? Colors.white : Colors.white38, fontSize: 9)),
+          Text(time, style: TextStyle(color: isNext ? accentGold : Colors.white, fontSize: 11, fontWeight: FontWeight.bold, fontFamily: 'ShareTechMono')),
+          if (isNext)
+            Container(
+              margin: const EdgeInsets.only(top: 2),
+              padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
+              decoration: BoxDecoration(color: accentGold, borderRadius: BorderRadius.circular(4)),
+              child: const Text("NEXT", style: TextStyle(color: Colors.black, fontSize: 7, fontWeight: FontWeight.bold)),
+            )
+        ],
+      ),
+    );
+  }
+
+  Widget _contactTile({required String title, required String subtitle, required IconData icon, required Color color, required String url}) {
+    return GestureDetector(
+      onTap: () => _openUrl(url),
+      child: Container(
+        padding: const EdgeInsets.all(12),
+        decoration: BoxDecoration(
+          color: color.withOpacity(0.15),
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(color: color.withOpacity(0.4)),
+        ),
+        child: Row(
+          children: [
+            Container(
+              padding: const EdgeInsets.all(8),
+              decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+              child: Icon(icon, color: Colors.white, size: 18),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(title, style: TextStyle(color: color, fontWeight: FontWeight.bold, fontSize: 11, fontFamily: 'Orbitron')),
+                  Text(subtitle, style: const TextStyle(color: Colors.white54, fontSize: 9)),
+                ],
+              ),
+            )
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _sectionHeader(IconData icon, String title) {
+    return Row(
+      children: [
+        Icon(icon, color: accentGold, size: 16),
+        const SizedBox(width: 8),
+        Text(title, style: const TextStyle(color: Colors.white, fontSize: 14, fontWeight: FontWeight.bold, fontFamily: 'Orbitron')),
+      ],
+    );
+  }
+
+  Widget _featureCard({
+    required String title,
+    required String subtitle,
+    required String badgeText,
+    required IconData icon,
+    required List<Color> gradientColors,
+    required VoidCallback onTap,
+  }) {
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        height: 130,
+        padding: const EdgeInsets.all(12),
+        decoration: BoxDecoration(
+          gradient: LinearGradient(colors: gradientColors, begin: Alignment.topLeft, end: Alignment.bottomRight),
+          borderRadius: BorderRadius.circular(18),
+          border: Border.all(color: accentGold.withOpacity(0.3)),
+          boxShadow: [
+            BoxShadow(
+              color: Colors.black.withOpacity(0.5),
+              blurRadius: 10,
+              offset: const Offset(0, 4),
+            ),
+          ],
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                  decoration: BoxDecoration(color: accentGold.withOpacity(0.2), borderRadius: BorderRadius.circular(6), border: Border.all(color: accentGold)),
+                  child: Text(badgeText, style: TextStyle(color: accentGold, fontSize: 8, fontWeight: FontWeight.bold)),
+                ),
+                Icon(icon, color: accentGold, size: 20),
+              ],
+            ),
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(title, style: const TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.bold, fontFamily: 'Orbitron')),
+                const SizedBox(height: 2),
+                Text(subtitle, style: const TextStyle(color: Colors.white70, fontSize: 9), maxLines: 2, overflow: TextOverflow.ellipsis),
+              ],
+            )
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _quickActionCard({
+    required IconData icon,
+    required String label,
+    required String sub,
+    required List<Color> gradient,
+    required Color iconBg,
+    required VoidCallback onTap,
+  }) {
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.all(12),
+        decoration: BoxDecoration(
+          gradient: LinearGradient(colors: gradient, begin: Alignment.topLeft, end: Alignment.bottomRight),
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(color: accentGold.withOpacity(0.2)),
+        ),
+        child: Row(
+          children: [
+            Container(
+              padding: const EdgeInsets.all(8),
+              decoration: BoxDecoration(color: iconBg, borderRadius: BorderRadius.circular(10)),
+              child: Icon(icon, color: accentGold, size: 20),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Text(label, style: const TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.bold, fontFamily: 'Orbitron')),
+                  Text(sub, style: const TextStyle(color: Colors.white54, fontSize: 9)),
+                ],
+              ),
+            ),
+            Icon(Icons.arrow_forward_ios_rounded, color: accentGold, size: 12),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _sectionTitle(IconData icon, String title) {
+    return Row(
+      children: [
+        Icon(icon, color: accentGold, size: 16),
+        const SizedBox(width: 8),
+        Text(title, style: TextStyle(color: accentGold, fontSize: 14, fontWeight: FontWeight.bold, fontFamily: 'Orbitron')),
+      ],
+    );
+  }
+
+  Widget _roleBadge(String text) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+      decoration: BoxDecoration(
+        color: accentGold.withOpacity(0.2),
+        borderRadius: BorderRadius.circular(6),
+        border: Border.all(color: accentGold),
+      ),
+      child: Text(text, style: TextStyle(color: accentGold, fontSize: 9, fontWeight: FontWeight.bold)),
+    );
+  }
+
+  Widget _buildCustomDrawer() {
+    return Drawer(
+      backgroundColor: bgDark,
+      child: SafeArea(
+        child: Column(children: [
+          Container(
+            padding: const EdgeInsets.all(20),
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                colors: [bgSurface, bgDark],
+                begin: Alignment.topCenter, end: Alignment.bottomCenter,
+              ),
+            ),
+            child: Row(children: [
+              Container(
+                width: 50, height: 50,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  border: Border.all(color: accentGold, width: 2),
+                ),
+                child: ClipOval(
+                  child: _profileImage != null
+                      ? Image.file(_profileImage!, fit: BoxFit.cover)
+                      : Icon(Icons.person_rounded, color: accentGold, size: 28),
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(username, style: TextStyle(color: accentGold, fontWeight: FontWeight.bold, fontSize: 16, fontFamily: 'Orbitron')),
+                  const SizedBox(height: 4),
+                  _roleBadge(role.toUpperCase()),
+                ],
+              )),
+            ]),
+          ),
+          Expanded(
+            child: ListView(children: [
+              if (role == 'seller' || role == 'reseller')
+                _drawerItem(Icons.storefront_rounded, "Seller Page", () => _onSidebarTabSelected(1)),
+              if (role == 'admin')
+                _drawerItem(Icons.admin_panel_settings_rounded, "Admin Page", () => _onSidebarTabSelected(2)),
+              if (role == 'partner')
+                _drawerItem(Icons.handshake_rounded, "Partner Page", () => _onSidebarTabSelected(5)),
+              if (role == 'tk')
+                _drawerItem(Icons.workspace_premium_rounded, "TK Page", () => _onSidebarTabSelected(6)),
+              if (role == 'moderator')
+                _drawerItem(Icons.shield_rounded, "Moderator Page", () => _onSidebarTabSelected(7)),
+              if (role == 'developer')
+                _drawerItem(Icons.code_rounded, "Developer Page", () => _onSidebarTabSelected(8)),
+              if (role == 'owner')
+                _drawerItem(Icons.workspace_premium_rounded, "Owner Page", () => _onSidebarTabSelected(4)),
+
+              _drawerItem(Icons.history_rounded, "Riwayat Aktivitas", () {
+                Navigator.pop(context);
+                Navigator.push(context, MaterialPageRoute(builder: (_) => RiwayatPage(sessionKey: sessionKey, role: role)));
+              }),
+              _drawerItem(Icons.lock_outline_rounded, "Ganti Password", () {
+                Navigator.pop(context);
+                Navigator.push(context, MaterialPageRoute(builder: (_) => ChangePasswordPage(username: username, sessionKey: sessionKey)));
+              }),
+              const SizedBox(height: 10),
+              Divider(color: borderSilver, thickness: 1),
+              const SizedBox(height: 10),
+              _drawerItem(Icons.logout_rounded, "Log Out", () async {
+                Navigator.pop(context);
+                final prefs = await SharedPreferences.getInstance();
+                await prefs.clear();
+                if (!mounted) return;
+                Navigator.of(context).pushAndRemoveUntil(MaterialPageRoute(builder: (_) => const LoginPage()), (route) => false);
+              }, isDanger: true),
+            ]),
+          ),
+        ]),
+      ),
+    );
+  }
+
+  Widget _drawerItem(IconData icon, String label, VoidCallback onTap, {bool isDanger = false}) {
+    final Color iconColor = isDanger ? redStatus : accentGold;
+    final Color textColor = isDanger ? redStatus : Colors.white70;
+
+    return Container(
+      margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+      decoration: BoxDecoration(
+        color: glassWhite,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: isDanger ? redStatus.withOpacity(0.3) : accentGold.withOpacity(0.2), width: 0.5),
+      ),
+      child: ListTile(
+        leading: Icon(icon, color: iconColor, size: 18),
+        title: Text(label, style: TextStyle(color: textColor, fontWeight: FontWeight.w600, fontSize: 13)),
+        trailing: Icon(Icons.arrow_forward_ios, color: dimSilver, size: 11),
+        dense: true,
+        onTap: onTap,
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final GlobalKey<ScaffoldState> scaffoldKey = GlobalKey<ScaffoldState>();
+
+    return Scaffold(
+      key: scaffoldKey,
+      backgroundColor: bgDark,
+      drawer: _buildCustomDrawer(),
+      body: Stack(
+        children: [
+          Container(width: double.infinity, height: double.infinity, color: bgDark),
+
+          SafeArea(
+            bottom: false,
+            child: Column(
+              children: [
+                const SizedBox(height: 60),
+                Expanded(
+                  child: FadeTransition(
+                    opacity: _animation,
+                    child: _selectedPage,
+                  ),
+                ),
+              ],
+            ),
+          ),
+
+          // --- HEADER BAR ---
+          Positioned(
+            top: 0,
+            left: 0,
+            right: 0,
+            child: SafeArea(
+              bottom: false,
+              child: Container(
+                height: 60,
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                color: bgDark.withOpacity(0.95),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    GestureDetector(
+                      onTap: () => scaffoldKey.currentState?.openDrawer(),
+                      child: Container(
+                        width: 38,
+                        height: 38,
+                        decoration: BoxDecoration(
+                          color: glassWhite,
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(color: accentGold.withOpacity(0.3)),
+                        ),
+                        child: const Icon(Icons.menu, color: Color(0xFFFFD700), size: 20),
+                      ),
+                    ),
+
+                    Row(
+                      children: [
+                        const Icon(Icons.tune, color: Color(0xFFFFD700), size: 16),
+                        const SizedBox(width: 8),
+                        const Text(
+                          "Tr4slight Apps",
+                          style: TextStyle(
+                            color: Color(0xFFFFD700),
+                            fontSize: 16,
+                            fontWeight: FontWeight.w900,
+                            letterSpacing: 1.2,
+                            fontFamily: 'Orbitron',
+                          ),
+                        ),
+                      ],
+                    ),
+
+                    Row(
+                      children: [
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                          decoration: BoxDecoration(
+                            color: greenStatus.withOpacity(0.2),
+                            borderRadius: BorderRadius.circular(12),
+                            border: Border.all(color: greenStatus),
+                          ),
+                          child: Row(
+                            children: [
+                              Container(width: 6, height: 6, decoration: BoxDecoration(color: greenStatus, shape: BoxShape.circle)),
+                              const SizedBox(width: 4),
+                              Text("LIVE", style: TextStyle(color: greenStatus, fontSize: 9, fontWeight: FontWeight.bold)),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        GestureDetector(
+                          onTap: () => Navigator.push(
+                            context,
+                            MaterialPageRoute(
+                              builder: (_) => ProfilePage(
+                                username: username,
+                                password: password,
+                                role: role,
+                                expiredDate: expiredDate,
+                                sessionKey: sessionKey,
+                                uid: uid,
+                              ),
+                            ),
+                          ),
+                          child: Container(
+                            width: 38,
+                            height: 38,
+                            decoration: BoxDecoration(
+                              shape: BoxShape.circle,
+                              color: glassWhite,
+                              border: Border.all(color: accentGold.withOpacity(0.3)),
+                            ),
+                            child: const Icon(Icons.person, size: 20, color: Color(0xFFFFD700)),
+                          ),
+                        ),
+                      ],
+                    )
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+
+      bottomNavigationBar: Padding(
+        padding: const EdgeInsets.only(left: 16, right: 16, bottom: 16),
+        child: Container(
+          height: 65,
+          decoration: BoxDecoration(
+            color: const Color(0xFF000000).withOpacity(0.95),
+            borderRadius: BorderRadius.circular(30),
+            border: Border.all(color: accentGold.withOpacity(0.3), width: 0.5),
+            boxShadow: [
+              BoxShadow(
+                color: Colors.black.withOpacity(0.8),
+                blurRadius: 15,
+              ),
+            ],
+          ),
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(30),
+            child: BackdropFilter(
+              filter: ui.ImageFilter.blur(sigmaX: 10, sigmaY: 10),
+              child: BottomNavigationBar(
+                backgroundColor: Colors.transparent,
+                selectedItemColor: accentGold,
+                unselectedItemColor: accentSilver,
+                currentIndex: _bottomNavIndex,
+                onTap: _onBottomNavTapped,
+                showUnselectedLabels: false,
+                type: BottomNavigationBarType.fixed,
+                items: const [
+                  BottomNavigationBarItem(icon: Icon(Icons.home_rounded), label: "Home"),
+                  BottomNavigationBarItem(icon: Icon(Icons.computer), label: "RAT"),
+                  BottomNavigationBarItem(icon: Icon(FontAwesomeIcons.paperPlane), label: "Sender"),
+                  BottomNavigationBarItem(icon: Icon(Icons.notifications_none_rounded), label: "Info"),
+                  BottomNavigationBarItem(icon: Icon(Icons.build_circle_outlined), label: "Tools"),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  @override
+  void dispose() {
+    channel?.sink.close(status.goingAway);
+    _controller.dispose();
+    _menuVideoController?.dispose();
+    _headerVideoController?.dispose();
+    _quickActionsScrollController.dispose();
+    super.dispose();
+  }
+}
+
+class NewsMedia extends StatefulWidget {
+  final String url;
+  const NewsMedia({super.key, required this.url});
+  @override
+  State<NewsMedia> createState() => _NewsMediaState();
+}
+
+class _NewsMediaState extends State<NewsMedia> {
+  VideoPlayerController? _controller;
+
+  @override
+  void initState() {
+    super.initState();
+    if (_isVideo(widget.url)) {
+      _controller = VideoPlayerController.networkUrl(Uri.parse(widget.url))
+        ..initialize().then((_) {
+          if (mounted) {
+            setState(() {});
+            _controller?.setLooping(true);
+            _controller?.setVolume(0.0);
+            _controller?.play();
+          }
+        });
+    }
+  }
+
+  bool _isVideo(String url) =>
+      url.endsWith('.mp4') || url.endsWith('.webm') ||
+      url.endsWith('.mov') || url.endsWith('.mkv');
+
+  @override
+  void dispose() {
+    _controller?.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_isVideo(widget.url)) {
+      if (_controller != null && _controller!.value.isInitialized) {
+        return AspectRatio(
+          aspectRatio: _controller!.value.aspectRatio,
+          child: VideoPlayer(_controller!),
+        );
+      }
+      return const Center(child: CircularProgressIndicator(color: Color(0xFFFFD700)));
+    }
+    return Image.network(
+      widget.url,
+      fit: BoxFit.cover,
+      errorBuilder: (_, __, ___) => Container(
+        color: Colors.grey.shade900,
+        child: const Center(child: Icon(Icons.broken_image, color: Colors.white54)),
+      ),
+    );
+  }
+}
